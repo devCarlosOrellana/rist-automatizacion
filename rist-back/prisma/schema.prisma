@@ -1,0 +1,376 @@
+// ============================================
+// RIST Asistente — Schema de Base de Datos
+// Multi-tenant: cada cliente del servicio tiene su propio espacio
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── TENANT (cada cliente del servicio RIST) ─────────────────
+
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String   // "Grucoaweb", "Tienda Raider"
+  slug      String   @unique // "grucoaweb"
+  phone     String?  // Número de WhatsApp del negocio
+  token     String   @unique @db.VarChar(128) // Token API para la extensión
+  plan      String   @default("basic") // basic, pro, enterprise
+  active    Boolean  @default(true)
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users                User[]
+  contacts             Contact[]
+  products             Product[]
+  packages             Package[]
+  rules                Rule[]
+  templates            Template[]
+  appointments         Appointment[]
+  metricEvents         MetricEvent[]
+  learnedExamples      LearnedExample[]
+  sessions             WhatsAppSession[]
+  promotions           Promotion[]
+  businessHours        BusinessHours[]
+  aiConfigs            AiConfig[]
+  conversationMessages ConversationMessage[]
+
+  @@map("tenants")
+}
+
+// ─── USERS (admin de RIST + usuarios de cada cliente) ────────
+
+enum Role {
+  ADMIN    // Tú (Chris) — ve todo
+  CLIENT   // El dueño del negocio cliente — ve solo lo suyo
+  VIEWER   // Empleado del cliente — solo lectura
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String   // bcrypt hash
+  name      String
+  role      Role     @default(CLIENT)
+  pin       String?  @db.VarChar(10) // PIN para acceso rápido al panel
+  tenantId  String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("users")
+}
+
+// ─── CRM — Contactos (los clientes de WhatsApp) ─────────────
+
+model Contact {
+  id            String    @id @default(uuid())
+  tenantId      String
+  name          String    // Nombre del chat de WhatsApp
+  phone         String?   // Número si se tiene
+  product       String?   // Producto que preguntó
+  city          String?   // Ciudad
+  step          String?   // Paso actual: greeting, city, package, use, price, close
+  status        String    @default("new") // new, attending, hot, closed, dead, levanta
+  source        String?   // "ad", "organic", "referral"
+  adProduct     String?   // Producto detectado del anuncio
+  lastMessageAt DateTime? // Última vez que se le respondió
+  lastIncoming  DateTime? // Último mensaje del cliente
+  lmNo          DateTime? // Levanta muertos: saltar hasta esta fecha
+  lmTs          DateTime? // Última vez que se le hizo levanta
+  lmCount       Int       @default(0) // Cuántas veces se le hizo levanta
+  welcomed      Boolean   @default(false) // Si ya recibió mensaje 1
+  notes         String?   @db.Text
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, status])
+  @@index([tenantId, lastIncoming])
+  @@map("contacts")
+}
+
+// ─── PRODUCTOS Y MODELOS ─────────────────────────────────────
+
+model Product {
+  id          String   @id @default(uuid())
+  tenantId    String
+  name        String   // "Triciclo", "Camilla", "Tractor"
+  slug        String   // "triciclo"
+  description String?  @db.Text // Detalle para el asistente WhatsApp
+  image       String?  // URL imagen principal del producto
+  active      Boolean  @default(true)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  models   ProductModel[]
+  packages Package[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@map("products")
+}
+
+model ProductModel {
+  id          String   @id @default(uuid())
+  productId   String
+  name        String   // "S5", "S7 Pro", "Plegable"
+  price       Decimal  @db.Decimal(10, 2)
+  cashPrice   Decimal? @db.Decimal(10, 2) // Precio en efectivo/transferencia
+  creditPrice Decimal? @db.Decimal(10, 2) // Precio a crédito
+  stock       Int      @default(0)        // 0 = agotado
+  active      Boolean  @default(true)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, name])
+  @@map("product_models")
+}
+
+// ─── PAQUETES DE MEDIA (fotos, videos, audios) ───────────────
+
+model Package {
+  id        String   @id @default(uuid())
+  tenantId  String
+  productId String?  // null = paquete general
+  name      String   // "Paquete Triciclo", "Audio saludo"
+  type      String   // "product", "audio", "greeting", "levanta", "offer"
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  files   MediaFile[]
+
+  @@index([tenantId, type])
+  @@map("packages")
+}
+
+model MediaFile {
+  id        String   @id @default(uuid())
+  packageId String
+  filename  String   // "triciclo-s5-01.jpg"
+  path      String   // Ruta en el filesystem del servidor
+  mimeType  String   // "image/jpeg", "audio/ogg", "video/mp4"
+  size      Int      // Bytes
+  order     Int      @default(0)
+  caption   String?  @db.Text // Texto que va con la foto
+  step      String?  // "saludo", "modelos", "precio" (para audios por paso)
+  createdAt DateTime @default(now())
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@index([packageId])
+  @@map("media_files")
+}
+
+// ─── REGLAS DEL ASISTENTE ────────────────────────────────────
+
+model Rule {
+  id        String   @id @default(uuid())
+  tenantId  String
+  key       String   // "no_regreeting", "city_first", "no_disculpe"
+  value     String   @db.Text // Valor o descripción de la regla
+  active    Boolean  @default(true)
+  isDefault Boolean  @default(false) // true = regla por defecto del admin
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@index([isDefault])
+  @@map("rules")
+}
+
+// ─── PLANTILLAS DE MENSAJES POR PASO ─────────────────────────
+
+model Template {
+  id        String   @id @default(uuid())
+  tenantId  String
+  step      String   // "greeting", "city", "package", "use", "price", "close", "levanta"
+  product   String?  // null = aplica a todos los productos
+  content   String   @db.Text // El texto del mensaje
+  order     Int      @default(0) // Para variantes (se elige al azar)
+  active    Boolean  @default(true)
+  isDefault Boolean  @default(false) // true = plantilla por defecto del admin
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, step])
+  @@index([isDefault])
+  @@map("templates")
+}
+
+// ─── CITAS ───────────────────────────────────────────────────
+
+model Appointment {
+  id          String   @id @default(uuid())
+  tenantId    String
+  contactId   String?
+  contactName String
+  date        DateTime // Fecha y hora de la cita
+  location    String?  // "Quito", "Cuenca"
+  product     String?
+  status      String   @default("scheduled") // scheduled, confirmed, completed, cancelled
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, date])
+  @@map("appointments")
+}
+
+// ─── MÉTRICAS / EVENTOS ──────────────────────────────────────
+
+model MetricEvent {
+  id          String   @id @default(uuid())
+  tenantId    String
+  type        String   // "nuevo", "respondido", "caliente", "contesto", "levanta", "cita"
+  contactName String?
+  product     String?
+  data        Json?    // Datos extra del evento
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, type, createdAt])
+  @@map("metric_events")
+}
+
+// ─── EJEMPLOS APRENDIDOS ─────────────────────────────────────
+
+model LearnedExample {
+  id        String   @id @default(uuid())
+  tenantId  String
+  product   String?
+  message   String   @db.Text // El mensaje del vendedor
+  context   String?  @db.Text // Contexto: qué dijo el cliente antes
+  hash      String   @db.VarChar(64) // Para deduplicar (hash del mensaje)
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, hash])
+  @@index([tenantId, product])
+  @@map("learned_examples")
+}
+
+// ─── SESIONES DE WHATSAPP ────────────────────────────────────
+
+model WhatsAppSession {
+  id        String   @id @default(uuid())
+  tenantId  String
+  type      String   // "extension" o "cloud"
+  status    String   @default("disconnected") // connected, disconnected, qr_pending
+  phone     String?  // Número conectado
+  lastPing  DateTime?
+  userAgent String?
+  ipAddress String?  @db.VarChar(45)
+  metadata  Json?    // Info extra de la sesión
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("whatsapp_sessions")
+}
+
+// ─── PROMOCIONES / TEMPORADAS ────────────────────────────────
+
+model Promotion {
+  id        String    @id @default(uuid())
+  tenantId  String
+  name      String    // "Viernes Negro", "Navidad 2026"
+  content   String    @db.Text // Texto de la promo
+  active    Boolean   @default(true)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("promotions")
+}
+
+// ─── HORARIOS DE ATENCIÓN ────────────────────────────────────
+
+model BusinessHours {
+  id           String  @id @default(uuid())
+  tenantId     String
+  location     String  // "Quito", "Cuenca", "General"
+  dayOfWeek    Int     // 0=Domingo, 1=Lunes, ... 6=Sábado
+  openTime     String? // "09:00" (null = cerrado ese día)
+  closeTime    String? // "18:30"
+  slotsPerHour Int     @default(2) // Cupos por hora para citas
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, location, dayOfWeek])
+  @@map("business_hours")
+}
+
+// ─── CONFIGURACIÓN DE IAs ────────────────────────────────────
+
+model AiConfig {
+  id           String  @id @default(uuid())
+  tenantId     String
+  provider     String  // "groq", "cerebras", "gemini", "openrouter"
+  apiKey       String  @db.VarChar(512) // Clave encriptada
+  model        String? // Modelo específico
+  priority     Int     @default(0) // 0 = primero en la cadena
+  active       Boolean @default(true)
+  maxTokens    Int?    @default(500)
+  temperature  Float?  @default(0.7)
+  systemPrompt String? @db.Text
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider])
+  @@map("ai_configs")
+}
+
+// ─── HISTORIAL DE CONVERSACIÓN ──────────────────────────────
+
+model ConversationMessage {
+  id          String   @id @default(uuid())
+  tenantId    String
+  contactName String   // Nombre del contacto (WhatsApp)
+  role        String   // "user" | "assistant"
+  content     String   @db.Text // Contenido del mensaje
+  provider    String?  // Qué IA respondió (null para user)
+  model       String?  // Modelo usado
+  metadata    Json?    // Tags parseados, producto detectado, etc.
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, contactName, createdAt])
+  @@map("conversation_messages")
+}

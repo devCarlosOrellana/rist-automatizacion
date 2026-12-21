@@ -1,7 +1,9 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
-/node_modules
+rist-front/node_modules
+/rist-back/node_modules
+
 /.pnp
 .pnp.*
 .yarn/*
@@ -14,11 +16,14 @@
 /coverage
 
 # next.js
-/.next/
-/out/
+rist-front/.next/
+rist-back/.next/
+rist-front/out/
+rist-back/out/
 
 # production
-/build
+rist-front/build
+rist-back/dist
 
 # misc
 .DS_Store
