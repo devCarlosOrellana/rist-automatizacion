@@ -2,7 +2,7 @@
 
 # dependencies
 rist-front/node_modules
-/rist-back/node_modules
+rist-back/node_modules
 
 /.pnp
 .pnp.*
