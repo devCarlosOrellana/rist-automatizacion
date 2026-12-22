@@ -22,7 +22,7 @@ export interface ChatMessage {
 export class AiConfigService {
   private readonly logger = new Logger(AiConfigService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService) { }
 
   // ─── Listar configs del admin ─────────────────────────────────
   async findAll(tenantId: string) {
@@ -234,6 +234,7 @@ export class AiConfigService {
   }
 
   /** Llamada a proveedor OpenAI-compatible (Groq, Cerebras, OpenRouter) */
+  /** Llamada a proveedor OpenAI-compatible (Groq, Cerebras, OpenRouter) */
   private async callOpenAICompatible(
     endpoint: string,
     config: any,
@@ -269,11 +270,47 @@ export class AiConfigService {
       };
     }
 
+    // ── Extraer contenido manejando múltiples formatos ──
+    const rawMessage = data.choices?.[0]?.message;
+    const rawContent = rawMessage?.content;
+
+    this.logger.log(`   📦 [IA] Response keys: ${JSON.stringify(Object.keys(rawMessage || {}))}`);
+    this.logger.log(`   📦 [IA] Content type: ${typeof rawContent}`);
+    this.logger.log(`   📦 [IA] Content preview: ${JSON.stringify(rawContent)?.substring(0, 300)}`);
+
+    let content = '';
+
+    if (typeof rawContent === 'string' && rawContent.length > 0) {
+      // Formato estándar: content es un string
+      content = rawContent;
+    } else if (Array.isArray(rawContent)) {
+      // Algunos modelos devuelven content como array de partes
+      content = rawContent
+        .map((part: any) => part.text || part.content || (typeof part === 'string' ? part : ''))
+        .join('');
+    } else if (rawMessage?.reasoning_content) {
+      // Modelos de razonamiento ponen el texto aquí
+      content = rawMessage.reasoning_content;
+    } else if (rawMessage?.refusal) {
+      // El modelo rechazó la petición
+      content = `[Modelo rechazó]: ${rawMessage.refusal}`;
+    } else if (data.choices?.[0]?.text) {
+      // Formato legacy de completions
+      content = data.choices[0].text;
+    }
+
+    if (!content) {
+      this.logger.warn(`   ⚠️ [IA] No se pudo extraer contenido. Raw message completo:`);
+      this.logger.warn(`   ${JSON.stringify(rawMessage)?.substring(0, 500)}`);
+    } else {
+      this.logger.log(`   ✅ [IA] Contenido extraído: ${content.length} chars`);
+    }
+
     return {
       success: true,
       provider: config.provider,
       model: config.model,
-      response: data.choices?.[0]?.message?.content || '',
+      response: content,
       tokensUsed: data.usage?.total_tokens || 0,
       latencyMs,
     };

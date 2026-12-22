@@ -64,6 +64,7 @@ export class AssistantService {
     this.logger.log(`   Contacto: ${dto.contactName}`);
     this.logger.log(`   Teléfono: ${dto.contactPhone || '(no proporcionado)'}`);
     this.logger.log(`   Mensaje: "${dto.message}"`);
+    this.logger.log(`   isFollowUp: ${dto.isFollowUp ? 'SÍ' : 'NO'}`);
     this.logger.log(`${'═'.repeat(60)}`);
 
     try {
@@ -134,7 +135,7 @@ export class AssistantService {
 
       // ─── PASO 6: Armar system prompt ───────────────────────
       this.logger.log(`\n📝 [PASO 6] Armando system prompt...`);
-      const systemPrompt = this.buildSystemPrompt({
+      let systemPrompt = this.buildSystemPrompt({
         tenantName: ctx.tenant?.name || 'Negocio',
         tenantPhone: ctx.tenant?.phone,
         contact: { ...contact, product: productMatch?.slug || contact.product },
@@ -144,6 +145,13 @@ export class AssistantService {
         promotions: ctx.promotions,
         hours: ctx.hours,
       });
+
+      // ── Anti-saludo en seguimientos ──
+      if (dto.isFollowUp || history.length > 0) {
+        systemPrompt += `\n\n⚠️ IMPORTANTE: Este es un mensaje de SEGUIMIENTO. El cliente ya fue saludado anteriormente en esta conversación. NO vuelvas a saludar con "¡Hola!" ni "👋". Ve directo al tema y responde de manera natural como en una conversación en curso.`;
+        this.logger.log(`   🔄 Flag isFollowUp activado — instrucción anti-saludo añadida`);
+      }
+
       this.logger.log(`   ✅ System prompt armado (${systemPrompt.length} chars)`);
       this.logger.log(`   📄 Preview: "${systemPrompt.slice(0, 200)}..."`);
 

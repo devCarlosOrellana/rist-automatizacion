@@ -120,3 +120,11 @@ npm run start:prod     # Iniciar en producción
 npm run prisma:studio  # UI visual de la base de datos
 npm run db:reset       # Resetear BD + seed
 ```
+
+MAC
+grucoaweb@ejemplo.com
+admin@rist.ec
+
+admin123
+
+chrome://extensions/?id=dhdgffkkebhmkfjojejmpbldmpobfkfo
